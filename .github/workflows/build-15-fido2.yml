@@ -13,7 +13,7 @@ jobs:
           submodules: recursive
 
       - name: Set up JDK 11
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '11'
           distribution: 'temurin'
@@ -26,16 +26,18 @@ jobs:
           python3 - << 'EOF'
           import os, re, glob, uuid, shutil, subprocess
 
-          # 定位包含默认 AAGUID (ab32f0c6...) 的 Java 源码文件
+          # 按变量名匹配 AAGUID = { ... } 或 AAGUID = new byte[] { ... }（支持多行）
           pattern = re.compile(
-              r'(?:\(byte\)\s*)?0xab\s*,\s*(?:\(byte\)\s*)?0x32\s*,\s*(?:\(byte\)\s*)?0xf0\s*,\s*(?:\(byte\)\s*)?0xc6'
-              r'(?:\s*,\s*(?:\(byte\)\s*)?0x[0-9a-fA-F]{2}){12}',
-              re.IGNORECASE
+              r'(AAGUID\s*=\s*(?:new\s+byte\s*\[\s*\]\s*)?\{)([^}]+)(\})',
+              re.IGNORECASE | re.DOTALL
           )
 
           target_file = None
           orig_content = None
-          for path in glob.glob('src/**/*.java', recursive=True):
+
+          for path in glob.glob('**/*.java', recursive=True):
+              if path.startswith('build/') or '/build/' in path:
+                  continue
               with open(path, 'r', encoding='utf-8', errors='ignore') as f:
                   content = f.read()
               if pattern.search(content):
@@ -44,7 +46,13 @@ jobs:
                   break
 
           if not target_file:
-              raise RuntimeError("未在 src/ 下找到默认 AAGUID 定义，请检查源码。")
+              print("=== 未匹配到数组形式，以下是源码中所有包含 aaguid 的行 ===")
+              for path in glob.glob('**/*.java', recursive=True):
+                  with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                      for lineno, line in enumerate(f, 1):
+                          if 'aaguid' in line.lower():
+                              print(f"{path}:{lineno}: {line.strip()}")
+              raise RuntimeError("未找到 AAGUID 数组定义，请把上方打印的行发给我。")
 
           print(f"Found AAGUID in: {target_file}")
           log_lines = []
@@ -54,7 +62,7 @@ jobs:
               raw = new_uuid.bytes
               java_bytes = ", ".join(f"(byte) 0x{b:02x}" for b in raw)
 
-              patched = pattern.sub(java_bytes, orig_content, count=1)
+              patched = pattern.sub(rf'\g<1> {java_bytes} \g<3>', orig_content, count=1)
               with open(target_file, 'w', encoding='utf-8') as f:
                   f.write(patched)
 
