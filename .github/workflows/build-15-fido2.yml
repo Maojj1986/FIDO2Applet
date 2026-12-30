@@ -23,10 +23,20 @@ jobs:
           chmod +x gradlew
           mkdir -p dist_caps
 
+          # 自动选择 sdks/ 下的 JavaCard SDK（优先适配 J3R180 的 3.0.5）
+          SDK_DIR=$(ls -d sdks/jc305* sdks/jc304* sdks/jc303* 2>/dev/null | head -n 1)
+          if [ -z "$SDK_DIR" ]; then
+            echo "sdks 目录内容："
+            ls -la sdks/
+            echo "错误：未在 sdks/ 下找到 JavaCard SDK。"
+            exit 1
+          fi
+          export JC_HOME="$PWD/$SDK_DIR"
+          echo "Using JC_HOME=$JC_HOME"
+
           python3 - << 'EOF'
           import os, re, glob, uuid, shutil, subprocess
 
-          # 按变量名匹配 AAGUID = { ... } 或 AAGUID = new byte[] { ... }（支持多行）
           pattern = re.compile(
               r'(AAGUID\s*=\s*(?:new\s+byte\s*\[\s*\]\s*)?\{)([^}]+)(\})',
               re.IGNORECASE | re.DOTALL
@@ -46,13 +56,7 @@ jobs:
                   break
 
           if not target_file:
-              print("=== 未匹配到数组形式，以下是源码中所有包含 aaguid 的行 ===")
-              for path in glob.glob('**/*.java', recursive=True):
-                  with open(path, 'r', encoding='utf-8', errors='ignore') as f:
-                      for lineno, line in enumerate(f, 1):
-                          if 'aaguid' in line.lower():
-                              print(f"{path}:{lineno}: {line.strip()}")
-              raise RuntimeError("未找到 AAGUID 数组定义，请把上方打印的行发给我。")
+              raise RuntimeError("未找到 AAGUID 数组定义。")
 
           print(f"Found AAGUID in: {target_file}")
           log_lines = []
